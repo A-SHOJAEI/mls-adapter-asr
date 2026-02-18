@@ -1,0 +1,128 @@
+project:
+  name: mls-adapter-asr
+  title: Language-Conditioned Adapter Routing for Low-Resource Multilingual ASR on MLS
+
+paths:
+  data_root: data
+  raw_dir: data/raw
+  extracted_dir: data/extracted
+  manifests_dir: data/manifests
+  artifacts_dir: artifacts
+  checkpoints_dir: artifacts/checkpoints
+  metrics_dir: artifacts/metrics
+
+runtime:
+  seed: 1337
+  deterministic: true
+  cudnn_benchmark: false
+  device: auto
+  num_workers: 4
+  pin_memory: true
+
+reproducibility:
+  save_git_commit: true
+  save_command: true
+
+data:
+  mode: mls
+  sample_rate: 16000
+  languages: [italian, portuguese, polish]
+  transcript_normalization:
+    unicode_nfkc: true
+    lowercase: true
+    strip_punctuation: true
+  mls:
+    base_page: https://www.openslr.org/94/
+    checksum_url: https://dl.fbaipublicfiles.com/mls/md5sum.txt
+    tarballs:
+      italian: https://dl.fbaipublicfiles.com/mls/mls_italian_opus.tar.gz
+      portuguese: https://dl.fbaipublicfiles.com/mls/mls_portuguese_opus.tar.gz
+      polish: https://dl.fbaipublicfiles.com/mls/mls_polish_opus.tar.gz
+    splits: [train, dev, test]
+  smoke:
+    samples_per_split: 8
+    duration_sec: 1.0
+
+training:
+  global:
+    epochs: 2
+    max_steps: 800
+    batch_size: 8
+    grad_accum_steps: 1
+    lr: 0.0003
+    weight_decay: 0.01
+    warmup_steps: 50
+    grad_clip_norm: 1.0
+    mixed_precision: true
+    gradient_checkpointing: true
+    log_every_steps: 20
+    save_every_steps: 200
+  baseline:
+    d_model: 256
+    num_heads: 4
+    num_layers: 4
+    ff_multiplier: 4
+    conv_kernel_size: 31
+    dropout: 0.1
+    n_mels: 80
+    specaugment: true
+  multilingual:
+    pretrained_name: facebook/wav2vec2-xls-r-300m
+    load_pretrained: true
+    hidden_size: 768
+    num_hidden_layers: 12
+    num_attention_heads: 12
+    intermediate_size: 3072
+    adapter_rank: 16
+    adapter_alpha: 32
+    adapter_dropout: 0.1
+    specaugment: true
+
+experiments:
+  run_order:
+    - baseline_monolingual_conformer
+    - multilingual_lora_conditioned
+    - ablation_shared_lora
+    - ablation_full_finetune
+    - ablation_no_specaugment
+  definitions:
+    baseline_monolingual_conformer:
+      kind: baseline_monolingual_conformer
+      description: Monolingual Conformer-CTC per language with 80-dim log-mel features and SpecAugment.
+    multilingual_lora_conditioned:
+      kind: multilingual_wav2vec2_lora
+      description: Multilingual wav2vec2/XLS-R + language-conditioned LoRA adapters.
+      language_conditioning: true
+      use_adapters: true
+      full_finetune: false
+      specaugment: true
+    ablation_shared_lora:
+      kind: multilingual_wav2vec2_lora
+      description: Remove language conditioning (shared LoRA across all languages).
+      language_conditioning: false
+      use_adapters: true
+      full_finetune: false
+      specaugment: true
+    ablation_full_finetune:
+      kind: multilingual_wav2vec2_lora
+      description: No adapters (full fine-tune all encoder weights).
+      language_conditioning: false
+      use_adapters: false
+      full_finetune: true
+      specaugment: true
+    ablation_no_specaugment:
+      kind: multilingual_wav2vec2_lora
+      description: No SpecAugment in multilingual model.
+      language_conditioning: true
+      use_adapters: true
+      full_finetune: false
+      specaugment: false
+
+evaluation:
+  beam_size: 6
+  bootstrap_samples: 1000
+  baseline_experiment: baseline_monolingual_conformer
+  benchmark_batch_size: 1
+  benchmark_num_batches: 20
+  results_path: artifacts/results.json
+  report_path: artifacts/report.md
